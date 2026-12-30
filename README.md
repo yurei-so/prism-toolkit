@@ -38,6 +38,7 @@ with a fallback to `instances/instgroups.json` for older layouts.
 | --- | --- |
 | `list_instances` | No arguments. Returns the allowed instance IDs. |
 | `browse_instances` | Optional `query`. Search by display name or folder ID and see groups, Minecraft version, and mod loaders. |
+| `browse_mods` | `instance_id`, optional `query` (filename, mod ID, or display name), optional `enabled` filter. |
 | `list_files` | `instance_id`, optional `path` (defaults to the instance root). |
 | `read_text` | `instance_id`, `path`. |
 | `write_text` | `instance_id`, `path`, `content`, optional `overwrite` (defaults to false). |
@@ -53,3 +54,11 @@ Run the integration test with `python -m unittest discover -s tests`.
 The browser returns the folder `id` to pass to the file tools. If instance
 metadata is missing or unreadable, the display name falls back to the folder ID,
 the Minecraft version is null, and unavailable loader versions are omitted.
+
+
+`browse_mods` lists installed `.jar` and `.jar.disabled` files under the
+instance's game mods directory. It returns the instance-relative path, enabled
+status, and any readable Fabric, Quilt, Forge, or NeoForge manifest records.
+Each file can declare multiple mods. Files without readable supported manifests
+still appear by filename. This tool reads metadata from archives without
+extracting or running them.

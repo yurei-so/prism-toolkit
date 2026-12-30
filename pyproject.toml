@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Minecraft Prism Launcher MCP toolkit"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["mcp>=1.12,<2"]
+dependencies = ["mcp>=1.12,<2", "tomli>=2; python_version < '3.11'"]
 
 [project.scripts]
 prism-toolkit = "prism_toolkit.server:main"
