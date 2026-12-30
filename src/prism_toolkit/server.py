@@ -9,6 +9,8 @@ from typing import TypedDict
 
 from mcp.server.fastmcp import FastMCP
 
+from .mods import ModFile, browse_mod_files
+
 MAX_TEXT_BYTES = 1024 * 1024
 MOD_LOADERS = {
     "net.fabricmc.fabric-loader": "Fabric",
@@ -187,6 +189,23 @@ def build_server(
                 ],
             })
         return result
+
+    @server.tool()
+    def browse_mods(
+        instance_id: str, query: str = "", enabled: bool | None = None
+    ) -> list[ModFile]:
+        """Browse mod JARs in a scoped instance, including disabled JARs.
+
+        Search by filename, mod ID, or display name, ignoring case.
+        Filter by enabled status with true or false, or omit it to see both.
+        """
+        instance_path = target(instance_id, ".", allow_root=True)
+        game_folder = "minecraft"
+        modern = instance_path / game_folder
+        if not modern.exists() and not modern.is_symlink():
+            game_folder = ".minecraft"
+        directory = target(instance_id, f"{game_folder}/mods")
+        return browse_mod_files(directory, instance_path, query, enabled)
 
     @server.tool()
     def list_files(instance_id: str, path: str = ".") -> list[dict[str, str]]:
