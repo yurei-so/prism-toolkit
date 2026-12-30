@@ -2,6 +2,7 @@ import argparse
 import configparser
 import json
 import os
+import re
 import stat
 import tempfile
 from pathlib import Path, PureWindowsPath
@@ -9,6 +10,7 @@ from typing import TypedDict
 
 from mcp.server.fastmcp import FastMCP
 
+from .downloads import download_mod as save_download
 from .mods import ModFile, browse_mod_files
 
 MAX_TEXT_BYTES = 1024 * 1024
@@ -90,7 +92,11 @@ def real_directory(path: Path) -> bool:
 
 
 def build_server(
-    root: Path, group: str | None = None, instance: str | None = None
+    root: Path,
+    group: str | None = None,
+    instance: str | None = None,
+    *,
+    allow_downloads: bool = False,
 ) -> FastMCP:
     instances = root.expanduser().resolve() / "instances"
     if not real_directory(instances):
@@ -150,6 +156,12 @@ def build_server(
                 raise ValueError("Linked paths are unavailable")
         return path
 
+    def mods_directory(instance_id: str) -> tuple[Path, Path]:
+        instance_path = target(instance_id, ".", allow_root=True)
+        modern = instance_path / "minecraft"
+        game_folder = "minecraft" if modern.exists() or modern.is_symlink() else ".minecraft"
+        return instance_path, target(instance_id, f"{game_folder}/mods")
+
     if instance is not None and not allowed_instances():
         raise ValueError(f"Instance {instance!r} is unavailable in the configured scope")
     if group is not None and instance is None:
@@ -199,12 +211,7 @@ def build_server(
         Search by filename, mod ID, or display name, ignoring case.
         Filter by enabled status with true or false, or omit it to see both.
         """
-        instance_path = target(instance_id, ".", allow_root=True)
-        game_folder = "minecraft"
-        modern = instance_path / game_folder
-        if not modern.exists() and not modern.is_symlink():
-            game_folder = ".minecraft"
-        directory = target(instance_id, f"{game_folder}/mods")
+        instance_path, directory = mods_directory(instance_id)
         return browse_mod_files(directory, instance_path, query, enabled)
 
     @server.tool()
@@ -254,6 +261,22 @@ def build_server(
             temporary.unlink(missing_ok=True)
         return path
 
+    if allow_downloads:
+        @server.tool()
+        def download_mod(instance_id: str, url: str, filename: str, sha256: str | None = None) -> str:
+            """Download a JAR from a supported CDN into an instance's existing mods folder.
+
+            Supply a direct Modrinth or CurseForge CDN URL, a new .jar filename,
+            and optionally the expected SHA-256 digest. Returns its instance-relative path.
+            """
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+ -]*\.jar", filename, re.IGNORECASE):
+                raise ValueError("Provide a plain .jar filename")
+            instance_path, directory = mods_directory(instance_id)
+            relative = (directory / filename).relative_to(instance_path).as_posix()
+            destination = target(instance_id, relative)
+            save_download(url, destination, sha256)
+            return relative
+
     return server
 
 
@@ -262,9 +285,12 @@ def main() -> None:
     parser.add_argument("--prism-root", type=Path, default=default_root())
     parser.add_argument("--group", help="Restrict access to this Prism group name")
     parser.add_argument("--instance", help="Restrict access to this instance folder ID")
+    parser.add_argument("--allow-downloads", action="store_true", help="Enable mod downloads")
     args = parser.parse_args()
     try:
-        server = build_server(args.prism_root, args.group, args.instance)
+        server = build_server(
+            args.prism_root, args.group, args.instance, allow_downloads=args.allow_downloads
+        )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     server.run()

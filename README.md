@@ -62,3 +62,14 @@ status, and any readable Fabric, Quilt, Forge, or NeoForge manifest records.
 Each file can declare multiple mods. Files without readable supported manifests
 still appear by filename. This tool reads metadata from archives without
 extracting or running them.
+
+## Mod downloads
+
+Add `--allow-downloads` to the MCP server arguments to enable
+`download_mod(instance_id, url, filename, sha256=None)`. The tool is unavailable
+by default. It accepts direct HTTPS JAR URLs on `cdn.modrinth.com`,
+`edge.forgecdn.net`, or `mediafilez.forgecdn.net`, with a 128 MiB limit.
+Redirects are rejected. Downloads go into the selected in-scope instance's
+existing mods directory, and an existing file is never replaced. Pass a trusted
+SHA-256 digest when available. The server checks that the file is a ZIP-based
+JAR before publishing it.
