@@ -31,11 +31,13 @@ your MCP client's PATH differs from your shell's.
 Use `--instance MyPack` to restrict access to one instance by its exact folder ID.
 When both flags are set, the instance must also belong to the specified group.
 Omit both flags to access all instances under the configured launcher root.
-Group names match exactly and membership comes from `instances/instgroups.json`.
+Group names match exactly. The server uses `instgroups.json` in the launcher root,
+with a fallback to `instances/instgroups.json` for older layouts.
 
 | MCP tool | Arguments |
 | --- | --- |
 | `list_instances` | No arguments. Returns the allowed instance IDs. |
+| `browse_instances` | Optional `query`. Search by display name or folder ID and see groups, Minecraft version, and mod loaders. |
 | `list_files` | `instance_id`, optional `path` (defaults to the instance root). |
 | `read_text` | `instance_id`, `path`. |
 | `write_text` | `instance_id`, `path`, `content`, optional `overwrite` (defaults to false). |
@@ -47,3 +49,7 @@ exist. Writes publish the complete file at once, and replacing an existing file
 requires `overwrite: true`.
 
 Run the integration test with `python -m unittest discover -s tests`.
+
+The browser returns the folder `id` to pass to the file tools. If instance
+metadata is missing or unreadable, the display name falls back to the folder ID,
+the Minecraft version is null, and unavailable loader versions are omitted.

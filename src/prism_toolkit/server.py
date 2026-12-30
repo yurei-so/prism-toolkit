@@ -1,13 +1,77 @@
 import argparse
+import configparser
 import json
 import os
 import stat
 import tempfile
 from pathlib import Path, PureWindowsPath
+from typing import TypedDict
 
 from mcp.server.fastmcp import FastMCP
 
 MAX_TEXT_BYTES = 1024 * 1024
+MOD_LOADERS = {
+    "net.fabricmc.fabric-loader": "Fabric",
+    "net.minecraftforge": "Forge",
+    "net.neoforged": "NeoForge",
+    "org.quiltmc.quilt-loader": "Quilt",
+    "com.mumfrey.liteloader": "LiteLoader",
+}
+
+
+class ModLoader(TypedDict):
+    name: str
+    version: str
+
+
+class InstanceSummary(TypedDict):
+    id: str
+    name: str
+    groups: list[str]
+    minecraft_version: str | None
+    mod_loaders: list[ModLoader]
+
+
+def read_utf8(path: Path, encoding: str = "utf-8") -> str:
+    if path.resolve() != path or not path.is_file():
+        raise ValueError("Expected a local regular file")
+    with path.open("rb") as stream:
+        content = stream.read(MAX_TEXT_BYTES + 1)
+    if len(content) > MAX_TEXT_BYTES:
+        raise ValueError("Text file exceeds 1 MiB")
+    return content.decode(encoding)
+
+
+def instance_name(directory: Path) -> str:
+    try:
+        text = read_utf8(directory / "instance.cfg", "utf-8-sig")
+        # Older instances can have top-level keys without a section.
+        config = configparser.ConfigParser(interpolation=None, strict=False)
+        config.read_string("[General]\n" + text)
+        name = config.get("General", "name", fallback="").strip()
+        if name.startswith('"') and name.endswith('"'):
+            name = name[1:-1]
+        return name or directory.name
+    except (OSError, ValueError, configparser.Error):
+        return directory.name
+
+
+def component_versions(directory: Path) -> dict[str, str]:
+    try:
+        pack = json.loads(read_utf8(directory / "mmc-pack.json", "utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    components = pack.get("components") if isinstance(pack, dict) else None
+    if not isinstance(components, list):
+        return {}
+    return {
+        component["uid"]: component["version"]
+        for component in components
+        if isinstance(component, dict)
+        and isinstance(component.get("uid"), str)
+        and isinstance(component.get("version"), str)
+    }
+
 
 
 def default_root() -> Path:
@@ -31,12 +95,12 @@ def build_server(
         raise ValueError("Prism root must contain a local instances directory")
 
     def groups() -> dict[str, list[str]]:
-        metadata = instances / "instgroups.json"
+        metadata = instances.parent / "instgroups.json"
+        if not metadata.exists() and not metadata.is_symlink():
+            metadata = instances / "instgroups.json"
         if not metadata.exists() and not metadata.is_symlink():
             return {}
-        if metadata.resolve() != metadata or not metadata.is_file():
-            raise ValueError("Expected a local instgroups.json file")
-        data = json.loads(metadata.read_text(encoding="utf-8-sig"))
+        data = json.loads(read_utf8(metadata, "utf-8-sig"))
         entries = data.get("groups") if isinstance(data, dict) else None
         if not isinstance(entries, dict):
             raise ValueError("Invalid Prism instance group metadata")
@@ -48,8 +112,9 @@ def build_server(
             result[name] = members
         return result
 
-    def allowed_instances() -> list[dict[str, str]]:
-        membership = groups() if group is not None else {}
+    def allowed_instances(membership: dict[str, list[str]] | None = None) -> list[Path]:
+        if membership is None:
+            membership = groups() if group is not None else {}
         if group is not None and group not in membership:
             raise ValueError(f"Unknown Prism group {group!r}")
         result = []
@@ -62,11 +127,11 @@ def build_server(
             config = directory / "instance.cfg"
             if not real_directory(directory) or config.resolve() != config or not config.is_file():
                 continue
-            result.append({"id": instance_id})
+            result.append(directory)
         return result
 
     def target(instance_id: str, relative: str, *, allow_root: bool = False) -> Path:
-        if not any(item["id"] == instance_id for item in allowed_instances()):
+        if not any(directory.name == instance_id for directory in allowed_instances()):
             raise ValueError("Instance is unavailable in the configured scope")
         if allow_root and relative == ".":
             return instances / instance_id
@@ -93,7 +158,35 @@ def build_server(
     @server.tool()
     def list_instances() -> list[dict[str, str]]:
         """List the available Prism instance folder IDs."""
-        return allowed_instances()
+        return [{"id": directory.name} for directory in allowed_instances()]
+
+    @server.tool()
+    def browse_instances(query: str = "") -> list[InstanceSummary]:
+        """Browse scoped instances and their groups, Minecraft versions and mod loaders.
+
+        Query matches part of the folder ID or display name, ignoring case.
+        Use the returned ID with the file tools.
+        """
+        membership = groups()
+        wanted = query.strip().casefold()
+        result: list[InstanceSummary] = []
+        for directory in allowed_instances(membership):
+            name = instance_name(directory)
+            if wanted not in directory.name.casefold() and wanted not in name.casefold():
+                continue
+            versions = component_versions(directory)
+            result.append({
+                "id": directory.name,
+                "name": name,
+                "groups": sorted(key for key, members in membership.items() if directory.name in members),
+                "minecraft_version": versions.get("net.minecraft"),
+                "mod_loaders": [
+                    {"name": label, "version": versions[uid]}
+                    for uid, label in MOD_LOADERS.items()
+                    if uid in versions
+                ],
+            })
+        return result
 
     @server.tool()
     def list_files(instance_id: str, path: str = ".") -> list[dict[str, str]]:
@@ -112,14 +205,7 @@ def build_server(
     @server.tool()
     def read_text(instance_id: str, path: str) -> str:
         """Read a UTF-8 text file up to 1 MiB from the selected instance."""
-        source = target(instance_id, path)
-        if not source.is_file():
-            raise ValueError("Expected a regular file")
-        with source.open("rb") as stream:
-            content = stream.read(MAX_TEXT_BYTES + 1)
-        if len(content) > MAX_TEXT_BYTES:
-            raise ValueError("Text file exceeds 1 MiB")
-        return content.decode("utf-8")
+        return read_utf8(target(instance_id, path))
 
     @server.tool()
     def write_text(instance_id: str, path: str, content: str, overwrite: bool = False) -> str:
